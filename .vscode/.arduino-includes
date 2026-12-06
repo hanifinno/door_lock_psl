@@ -2,6 +2,9 @@ HTTPClient.h
 LovyanGFX.hpp
 WebServer.h
 WiFi.h
+esp_task.h
 lgfx_CYD.hpp
+lwip/ip_addr.h
+ping/ping_sock.h
 sys/time.h
 time.h

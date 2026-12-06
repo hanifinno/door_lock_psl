@@ -4,6 +4,9 @@
 #include <HTTPClient.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_task.h>
+#include <lwip/ip_addr.h>
+#include <ping/ping_sock.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -45,55 +48,65 @@ unsigned long SAME_PERSON_COOLDOWN = 20000;
 unsigned long lastAnonymousUnlock = 0;
 
 // ================= RELAY =================
-#line 46 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 49 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void openDoor();
-#line 52 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 55 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void closeDoor();
-#line 60 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 69 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+static void onPingSuccess(esp_ping_handle_t hdl, void *args);
+#line 84 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+static void onPingTimeout(esp_ping_handle_t hdl, void *args);
+#line 91 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+static void onPingEnd(esp_ping_handle_t hdl, void *args);
+#line 109 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+void startPingCheck();
+#line 150 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getCurrentTime();
-#line 72 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 162 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getCurrentDate();
-#line 85 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 175 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void drawIdleScreen();
-#line 300 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 390 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void enterIdle();
-#line 311 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
-String urlDecode(String str);
-#line 339 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
-String cleanString(String s);
-#line 348 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
-String getRawBody();
-#line 360 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
-String extractJsonValue(const String &body, const String &key);
 #line 401 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+String urlDecode(String str);
+#line 429 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+String cleanString(String s);
+#line 438 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+String getRawBody();
+#line 450 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+String extractJsonValue(const String &body, const String &key);
+#line 491 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void syncSystemTime(String timeStr, String dateStr);
-#line 437 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 527 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getNameFromRequest(const String &body);
-#line 494 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 584 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getIdFromRequest(const String &body);
-#line 548 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 638 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getTimeFromRequest(const String &body);
-#line 577 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 667 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 String getDateFromRequest(const String &body);
-#line 600 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 690 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 int findRecentUser(String empId, String name);
-#line 610 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 700 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void addOrUpdateRecentUser(String empId, String name, unsigned long uTime);
-#line 651 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 741 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void processUnlockRequest(const char *source);
-#line 733 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 824 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleOn();
-#line 734 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 825 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleSilent();
-#line 735 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 826 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+void handlePing();
+#line 833 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleRotation();
-#line 752 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 850 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleInvert();
-#line 767 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 865 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void setup();
-#line 814 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 915 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void loop();
-#line 46 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 49 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void openDoor() {
   digitalWrite(RELAY_PIN, LOW);
   digitalWrite(GREEN_LED, HIGH);
@@ -105,6 +118,93 @@ void closeDoor() {
   digitalWrite(GREEN_LED, LOW);
   Serial.printf("[LOCK] Door LOCKED (Relay pin %d -> HIGH, LED pin %d -> LOW)\n",
                 RELAY_PIN, GREEN_LED);
+}
+
+// ================= PING CHECK =================
+const char *PING_TARGET_IP = "10.1.11.250";
+esp_ping_handle_t pingHandle = nullptr;
+volatile bool pingInProgress = false;
+volatile bool pingSessionDone = false;
+char lastPingSummary[48] = "PENDING";
+
+static void onPingSuccess(esp_ping_handle_t hdl, void *args) {
+  uint8_t ttl = 0;
+  uint16_t seqno = 0;
+  uint32_t elapsed_time = 0;
+  uint32_t recv_len = 0;
+  esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seqno, sizeof(seqno));
+  esp_ping_get_profile(hdl, ESP_PING_PROF_TTL, &ttl, sizeof(ttl));
+  esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &elapsed_time,
+                       sizeof(elapsed_time));
+  esp_ping_get_profile(hdl, ESP_PING_PROF_SIZE, &recv_len, sizeof(recv_len));
+  Serial.printf("[PING] Reply from %s: bytes=%lu seq=%u ttl=%u time=%lums\n",
+                PING_TARGET_IP, (unsigned long)recv_len, seqno, ttl,
+                (unsigned long)elapsed_time);
+}
+
+static void onPingTimeout(esp_ping_handle_t hdl, void *args) {
+  uint16_t seqno = 0;
+  esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seqno, sizeof(seqno));
+  Serial.printf("[PING] Request timeout for %s (seq=%u)\n", PING_TARGET_IP,
+                seqno);
+}
+
+static void onPingEnd(esp_ping_handle_t hdl, void *args) {
+  uint32_t transmitted = 0;
+  uint32_t received = 0;
+  uint32_t total_time_ms = 0;
+  esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &transmitted,
+                       sizeof(transmitted));
+  esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &received, sizeof(received));
+  esp_ping_get_profile(hdl, ESP_PING_PROF_DURATION, &total_time_ms,
+                       sizeof(total_time_ms));
+  snprintf(lastPingSummary, sizeof(lastPingSummary), "%s (%lu/%lu)",
+           received > 0 ? "OK" : "FAIL", (unsigned long)received,
+           (unsigned long)transmitted);
+  Serial.printf("[PING] Summary %s -> sent=%lu, received=%lu, time=%lums\n",
+                PING_TARGET_IP, (unsigned long)transmitted,
+                (unsigned long)received, (unsigned long)total_time_ms);
+  pingSessionDone = true;
+}
+
+void startPingCheck() {
+  if (pingInProgress) {
+    Serial.println("[PING] Ping already in progress");
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    snprintf(lastPingSummary, sizeof(lastPingSummary), "NO_WIFI");
+    Serial.println("[PING] Skipped - WiFi not connected");
+    return;
+  }
+
+  ip_addr_t targetAddr;
+  memset(&targetAddr, 0, sizeof(targetAddr));
+  IP_ADDR4(&targetAddr, 10, 1, 11, 250);
+
+  esp_ping_config_t pingConfig = ESP_PING_DEFAULT_CONFIG();
+  pingConfig.target_addr = targetAddr;
+  pingConfig.count = 4;
+  pingConfig.interval_ms = 1000;
+  pingConfig.timeout_ms = 1000;
+
+  esp_ping_callbacks_t cbs = {};
+  cbs.on_ping_success = onPingSuccess;
+  cbs.on_ping_timeout = onPingTimeout;
+  cbs.on_ping_end = onPingEnd;
+
+  pingSessionDone = false;
+  esp_err_t err = esp_ping_new_session(&pingConfig, &cbs, &pingHandle);
+  if (err != ESP_OK) {
+    snprintf(lastPingSummary, sizeof(lastPingSummary), "ERR(%d)", (int)err);
+    Serial.printf("[PING] Failed to create session: %d\n", (int)err);
+    return;
+  }
+
+  pingInProgress = true;
+  snprintf(lastPingSummary, sizeof(lastPingSummary), "RUNNING");
+  Serial.printf("[PING] Sending 4 ICMP pings to %s...\n", PING_TARGET_IP);
+  esp_ping_start(pingHandle);
 }
 
 // ================= TIME & DATE =================
@@ -730,12 +830,13 @@ void processUnlockRequest(const char *source) {
     }
   }
 
-  int userIdx = findRecentUser(empId, name);
-  bool isOnCooldown = false;
-  if (userIdx >= 0) {
-    if (millis() - recentUsers[userIdx].unlockTime < SAME_PERSON_COOLDOWN)
-      isOnCooldown = true;
-  }
+  // Temporarily disabled: same-user cooldown / lock logic
+  // int userIdx = findRecentUser(empId, name);
+  // bool isOnCooldown = false;
+  // if (userIdx >= 0) {
+  //   if (millis() - recentUsers[userIdx].unlockTime < SAME_PERSON_COOLDOWN)
+  //     isOnCooldown = true;
+  // }
 
   if (empId.length() == 0 && name.length() == 0) {
     if (activeMode || (millis() - lastAnonymousUnlock < SAME_PERSON_COOLDOWN)) {
@@ -746,23 +847,23 @@ void processUnlockRequest(const char *source) {
     lastAnonymousUnlock = millis();
   }
 
-  if (activeMode && isOnCooldown) {
-    Serial.println("[LOCK] Door already unlocked (same user cooldown)");
-    // FIX: Send HTTP response first so remote AI server gets 200 OK immediately
-    sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
-                 currentTimeStr, currentDateStr);
-    if (name.length() > 0 && currentName.length() == 0) {
-      currentName = name;
-      drawAccessCard(name, currentEmpId, currentTimeStr, currentDateStr);
-    }
-    return;
-  }
-
-  if (!activeMode && isOnCooldown) {
-    Serial.println("[LOCK] Request ignored - same user cooldown active");
-    sendResponse(200, false, "COOLDOWN ACTIVE", empId, name);
-    return;
-  }
+  // if (activeMode && isOnCooldown) {
+  //   Serial.println("[LOCK] Door already unlocked (same user cooldown)");
+  //   // FIX: Send HTTP response first so remote AI server gets 200 OK immediately
+  //   sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
+  //                currentTimeStr, currentDateStr);
+  //   if (name.length() > 0 && currentName.length() == 0) {
+  //     currentName = name;
+  //     drawAccessCard(name, currentEmpId, currentTimeStr, currentDateStr);
+  //   }
+  //   return;
+  // }
+  //
+  // if (!activeMode && isOnCooldown) {
+  //   Serial.println("[LOCK] Request ignored - same user cooldown active");
+  //   sendResponse(200, false, "COOLDOWN ACTIVE", empId, name);
+  //   return;
+  // }
 
   currentEmpId = empId;
   currentName = name;
@@ -783,6 +884,13 @@ void processUnlockRequest(const char *source) {
 
 void handleOn() { processUnlockRequest("/on"); }
 void handleSilent() { processUnlockRequest("/silent"); }
+void handlePing() {
+  startPingCheck();
+  server.sendHeader("Connection", "close");
+  server.send(200, "text/plain",
+              String("Ping triggered to ") + PING_TARGET_IP +
+                  " (check Serial Monitor). Last status: " + lastPingSummary);
+}
 void handleRotation() {
   if (server.hasArg("r")) {
     currentRotation = server.arg("r").toInt();
@@ -817,6 +925,7 @@ void handleInvert() {
 
 void setup() {
   Serial.begin(115200);
+  delay(200);
   Serial.println("\n[SYS] Booting Door Lock System...");
 
   pinMode(RELAY_PIN, OUTPUT);
@@ -854,12 +963,14 @@ void setup() {
   server.on("/silent", handleSilent);
   server.on("/unlock", handleOn);
   server.on("/open", handleOn);
+  server.on("/ping", handlePing);
   server.on("/rotation", handleRotation);
   server.on("/invert", handleInvert);
   server.begin();
 
   enterIdle();
   Serial.println("[SYS] HTTP server started. Door Lock System READY!");
+  startPingCheck();
 }
 
 void loop() {
@@ -867,5 +978,26 @@ void loop() {
   if (activeMode && millis() - actionStart >= UNLOCK_DURATION) {
     Serial.println("[LOCK] Unlock duration elapsed -> returning to idle");
     enterIdle();
+  }
+
+  if (pingSessionDone) {
+    pingSessionDone = false;
+    if (pingHandle != nullptr) {
+      esp_ping_stop(pingHandle);
+      esp_ping_delete_session(pingHandle);
+      pingHandle = nullptr;
+    }
+    pingInProgress = false;
+  }
+
+  static unsigned long lastHeartbeat = 0;
+  if (millis() - lastHeartbeat >= 5000) {
+    lastHeartbeat = millis();
+    Serial.printf(
+        "[STATUS] Door: %s | WiFi: %s | IP: %s | Ping %s: %s | Uptime: %lus\n",
+        activeMode ? "UNLOCKED" : "LOCKED",
+        WiFi.status() == WL_CONNECTED ? "OK" : "DISCONNECTED",
+        WiFi.localIP().toString().c_str(), PING_TARGET_IP, lastPingSummary,
+        millis() / 1000);
   }
 }

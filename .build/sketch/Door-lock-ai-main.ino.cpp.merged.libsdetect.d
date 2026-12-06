@@ -436,4 +436,5 @@ Door-lock-ai-main.ino.cpp.o: \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WiFi/src/WiFiClient.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WiFi/src/WiFiServer.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WiFi/src/WiFiUdp.h \
- /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/Network/src/NetworkUdp.h
+ /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/Network/src/NetworkUdp.h \
+ /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/lwip/include/apps/ping/ping_sock.h

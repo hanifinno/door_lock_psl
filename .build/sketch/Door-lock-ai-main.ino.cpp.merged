@@ -2,9 +2,12 @@
 #line 1 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 #include "lgfx_CYD.hpp"
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_system.h>
 #include <esp_task.h>
+#include <esp_task_wdt.h>
 #include <lwip/ip_addr.h>
 #include <ping/ping_sock.h>
 #include <sys/time.h>
@@ -12,14 +15,17 @@
 
 LGFX tft;                // LovyanGFX object
 int currentRotation = 0; // 6: Portrait Un-mirrored (Full Screen 240x320)
+bool invertDisplayState = false;
+Preferences prefs;
 
 // ================= WIFI =================
 const char *ssid = "HitchHiker";
 const char *password = "noc@pkcl";
 IPAddress local_IP(10, 81, 100, 72);
-IPAddress gateway(10, 81, 100, 1);
+IPAddress gateway(10, 81, 100, 254);
 IPAddress subnet(255, 255, 255, 0);
-IPAddress dns(8, 8, 8, 8);
+IPAddress dns1(172, 16, 60, 9);
+IPAddress dns2(172, 16, 60, 8);
 
 WebServer server(80);
 
@@ -28,44 +34,75 @@ WebServer server(80);
 #define GREEN_LED 17
 
 // ================= STATE =================
-const unsigned long UNLOCK_DURATION = 10000;
+unsigned long UNLOCK_DURATION = 10000;
 unsigned long actionStart = 0;
 bool activeMode = false;
+bool manualHold = false;
+bool pendingReboot = false;
+unsigned long rebootAtMs = 0;
 String currentEmpId = "";
 String currentName = "";
 String currentTimeStr = "";
 String currentDateStr = "";
+unsigned long lastDisplayDrawMs = 0;
+unsigned long lastTimeSyncMs = 0;
+String drawnEmpId = "";
+String drawnName = "";
 
 struct UnlockedUser {
   String empId;
   String name;
   unsigned long unlockTime;
 };
-const int MAX_RECENT = 10;
+const int MAX_RECENT = 50;
 UnlockedUser recentUsers[MAX_RECENT];
 int recentUserCount = 0;
 unsigned long SAME_PERSON_COOLDOWN = 20000;
 unsigned long lastAnonymousUnlock = 0;
+bool wdtSubscribed = false;
+
+void feedWatchdog() {
+  if (wdtSubscribed) {
+    esp_task_wdt_reset();
+  }
+}
 
 // ================= RELAY =================
 void openDoor() {
   digitalWrite(RELAY_PIN, LOW);
   digitalWrite(GREEN_LED, HIGH);
-  Serial.printf("[LOCK] Door UNLOCKED (Relay pin %d -> LOW, LED pin %d -> HIGH)\n",
-                RELAY_PIN, GREEN_LED);
+  Serial.printf(
+      "[LOCK] Door UNLOCKED (Relay pin %d -> LOW, LED pin %d -> HIGH)\n",
+      RELAY_PIN, GREEN_LED);
 }
 void closeDoor() {
   digitalWrite(RELAY_PIN, HIGH);
   digitalWrite(GREEN_LED, LOW);
-  Serial.printf("[LOCK] Door LOCKED (Relay pin %d -> HIGH, LED pin %d -> LOW)\n",
-                RELAY_PIN, GREEN_LED);
+  Serial.printf(
+      "[LOCK] Door LOCKED (Relay pin %d -> HIGH, LED pin %d -> LOW)\n",
+      RELAY_PIN, GREEN_LED);
 }
 
 // ================= PING CHECK =================
+struct PingTarget {
+  const char *label;
+  const char *ip;
+  uint8_t a, b, c, d;
+};
+
+const PingTarget PING_TARGETS[] = {
+    {"Target IP", "10.1.11.250", 10, 1, 11, 250},
+    {"Gateway", "10.1.11.254", 10, 1, 11, 254},
+    {"DNS1", "172.16.60.9", 172, 16, 60, 9},
+    {"DNS2", "172.16.60.8", 172, 16, 60, 8},
+};
+const int PING_TARGET_COUNT = sizeof(PING_TARGETS) / sizeof(PING_TARGETS[0]);
 const char *PING_TARGET_IP = "10.1.11.250";
 esp_ping_handle_t pingHandle = nullptr;
 volatile bool pingInProgress = false;
 volatile bool pingSessionDone = false;
+int currentPingIdx = 0;
+char pingResults[4][24] = {"PENDING", "PENDING", "PENDING", "PENDING"};
 char lastPingSummary[48] = "PENDING";
 
 static void onPingSuccess(esp_ping_handle_t hdl, void *args) {
@@ -78,16 +115,19 @@ static void onPingSuccess(esp_ping_handle_t hdl, void *args) {
   esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &elapsed_time,
                        sizeof(elapsed_time));
   esp_ping_get_profile(hdl, ESP_PING_PROF_SIZE, &recv_len, sizeof(recv_len));
-  Serial.printf("[PING] Reply from %s: bytes=%lu seq=%u ttl=%u time=%lums\n",
-                PING_TARGET_IP, (unsigned long)recv_len, seqno, ttl,
-                (unsigned long)elapsed_time);
+  const PingTarget &target = PING_TARGETS[currentPingIdx];
+  Serial.printf(
+      "[PING] Reply from %s (%s): bytes=%lu seq=%u ttl=%u time=%lums\n",
+      target.ip, target.label, (unsigned long)recv_len, seqno, ttl,
+      (unsigned long)elapsed_time);
 }
 
 static void onPingTimeout(esp_ping_handle_t hdl, void *args) {
   uint16_t seqno = 0;
   esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seqno, sizeof(seqno));
-  Serial.printf("[PING] Request timeout for %s (seq=%u)\n", PING_TARGET_IP,
-                seqno);
+  const PingTarget &target = PING_TARGETS[currentPingIdx];
+  Serial.printf("[PING] Request timeout for %s (%s) seq=%u\n", target.ip,
+                target.label, seqno);
 }
 
 static void onPingEnd(esp_ping_handle_t hdl, void *args) {
@@ -99,35 +139,37 @@ static void onPingEnd(esp_ping_handle_t hdl, void *args) {
   esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &received, sizeof(received));
   esp_ping_get_profile(hdl, ESP_PING_PROF_DURATION, &total_time_ms,
                        sizeof(total_time_ms));
-  snprintf(lastPingSummary, sizeof(lastPingSummary), "%s (%lu/%lu)",
-           received > 0 ? "OK" : "FAIL", (unsigned long)received,
-           (unsigned long)transmitted);
-  Serial.printf("[PING] Summary %s -> sent=%lu, received=%lu, time=%lums\n",
-                PING_TARGET_IP, (unsigned long)transmitted,
-                (unsigned long)received, (unsigned long)total_time_ms);
+  const PingTarget &target = PING_TARGETS[currentPingIdx];
+  snprintf(pingResults[currentPingIdx], sizeof(pingResults[currentPingIdx]),
+           "%s (%lu/%lu)", received > 0 ? "OK" : "FAIL",
+           (unsigned long)received, (unsigned long)transmitted);
+  if (currentPingIdx == 0) {
+    snprintf(lastPingSummary, sizeof(lastPingSummary), "%s", pingResults[0]);
+  }
+  Serial.printf(
+      "[PING] Summary %s (%s) -> sent=%lu, received=%lu, time=%lums\n",
+      target.ip, target.label, (unsigned long)transmitted,
+      (unsigned long)received, (unsigned long)total_time_ms);
   pingSessionDone = true;
 }
 
-void startPingCheck() {
-  if (pingInProgress) {
-    Serial.println("[PING] Ping already in progress");
+void startPingTarget(int idx) {
+  if (idx < 0 || idx >= PING_TARGET_COUNT) {
+    pingInProgress = false;
     return;
   }
-  if (WiFi.status() != WL_CONNECTED) {
-    snprintf(lastPingSummary, sizeof(lastPingSummary), "NO_WIFI");
-    Serial.println("[PING] Skipped - WiFi not connected");
-    return;
-  }
+  currentPingIdx = idx;
+  const PingTarget &target = PING_TARGETS[idx];
 
   ip_addr_t targetAddr;
   memset(&targetAddr, 0, sizeof(targetAddr));
-  IP_ADDR4(&targetAddr, 10, 1, 11, 250);
+  IP_ADDR4(&targetAddr, target.a, target.b, target.c, target.d);
 
   esp_ping_config_t pingConfig = ESP_PING_DEFAULT_CONFIG();
   pingConfig.target_addr = targetAddr;
-  pingConfig.count = 4;
-  pingConfig.interval_ms = 1000;
-  pingConfig.timeout_ms = 1000;
+  pingConfig.count = 3;
+  pingConfig.interval_ms = 500;
+  pingConfig.timeout_ms = 800;
 
   esp_ping_callbacks_t cbs = {};
   cbs.on_ping_success = onPingSuccess;
@@ -137,15 +179,38 @@ void startPingCheck() {
   pingSessionDone = false;
   esp_err_t err = esp_ping_new_session(&pingConfig, &cbs, &pingHandle);
   if (err != ESP_OK) {
-    snprintf(lastPingSummary, sizeof(lastPingSummary), "ERR(%d)", (int)err);
-    Serial.printf("[PING] Failed to create session: %d\n", (int)err);
+    snprintf(pingResults[idx], sizeof(pingResults[idx]), "ERR(%d)", (int)err);
+    if (idx == 0) {
+      snprintf(lastPingSummary, sizeof(lastPingSummary), "%s", pingResults[0]);
+    }
+    Serial.printf("[PING] Failed to create session for %s: %d\n", target.ip,
+                  (int)err);
+    pingSessionDone = true;
     return;
   }
 
+  snprintf(pingResults[idx], sizeof(pingResults[idx]), "RUNNING");
+  Serial.printf("[PING] Pinging %s (%s)...\n", target.ip, target.label);
+  esp_ping_start(pingHandle);
+}
+
+void startPingCheck() {
+  if (pingInProgress) {
+    Serial.println("[PING] Ping sweep already in progress");
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    snprintf(lastPingSummary, sizeof(lastPingSummary), "NO_WIFI");
+    Serial.println("[PING] Skipped - WiFi not connected");
+    return;
+  }
+
+  for (int i = 0; i < PING_TARGET_COUNT; i++) {
+    snprintf(pingResults[i], sizeof(pingResults[i]), "QUEUED");
+  }
   pingInProgress = true;
   snprintf(lastPingSummary, sizeof(lastPingSummary), "RUNNING");
-  Serial.printf("[PING] Sending 4 ICMP pings to %s...\n", PING_TARGET_IP);
-  esp_ping_start(pingHandle);
+  startPingTarget(0);
 }
 
 // ================= TIME & DATE =================
@@ -389,14 +454,21 @@ void drawAccessCard(String name, String empId, String accessTime = "",
   }
 }
 
-void enterIdle() {
+void resetLockState() {
   closeDoor();
-  drawIdleScreen();
   activeMode = false;
+  manualHold = false;
   currentEmpId = "";
   currentName = "";
   currentTimeStr = "";
   currentDateStr = "";
+  drawnEmpId = "";
+  drawnName = "";
+}
+
+void enterIdle() {
+  resetLockState();
+  drawIdleScreen();
 }
 
 // ================= HELPERS & PARSERS =================
@@ -720,10 +792,64 @@ void addOrUpdateRecentUser(String empId, String name, unsigned long uTime) {
   }
 }
 
+void sendJsonResponse(int code, const String &json) {
+  server.sendHeader(
+      "Connection",
+      "close"); // FIX: close socket immediately to prevent socket exhaustion
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+  server.send(code, "application/json", json);
+}
+
+String buildStatusJson(bool success = true, const String &msg = "") {
+  unsigned long remainingMs = 0;
+  if (activeMode && !manualHold) {
+    unsigned long elapsed = millis() - actionStart;
+    remainingMs = (elapsed < UNLOCK_DURATION) ? (UNLOCK_DURATION - elapsed) : 0;
+  }
+  String json = "{";
+  json += "\"status\":\"" + String(success ? "success" : "failure") + "\",";
+  json += "\"success\":" + String(success ? "true" : "false") + ",";
+  if (msg.length() > 0)
+    json += "\"message\":\"" + msg + "\",";
+  json += "\"locked\":" + String(activeMode ? "false" : "true") + ",";
+  json += "\"unlocked\":" + String(activeMode ? "true" : "false") + ",";
+  json += "\"manual_hold\":" + String(manualHold ? "true" : "false") + ",";
+  json += "\"remaining_ms\":" + String(remainingMs) + ",";
+  json += "\"employee_id\":\"" + currentEmpId + "\",";
+  json += "\"employee_name\":\"" + currentName + "\",";
+  json += "\"time\":\"" + currentTimeStr + "\",";
+  json += "\"date\":\"" + currentDateStr + "\",";
+  json += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
+  json += "\"configured_ip\":\"" + local_IP.toString() + "\",";
+  json += "\"subnet\":\"" + subnet.toString() + "\",";
+  json += "\"gateway\":\"" + gateway.toString() + "\",";
+  json += "\"dns1\":\"" + dns1.toString() + "\",";
+  json += "\"dns2\":\"" + dns2.toString() + "\",";
+  json += "\"wifi\":\"" +
+          String(WiFi.status() == WL_CONNECTED ? "connected" : "disconnected") +
+          "\",";
+  json += "\"rssi\":" + String(WiFi.RSSI()) + ",";
+  json += "\"unlock_duration_ms\":" + String(UNLOCK_DURATION) + ",";
+  json += "\"cooldown_ms\":" + String(SAME_PERSON_COOLDOWN) + ",";
+  json += "\"rotation\":" + String(currentRotation) + ",";
+  json += "\"invert\":" + String(invertDisplayState ? "true" : "false") + ",";
+  json += "\"ping_target\":\"" + String(PING_TARGET_IP) + "\",";
+  json += "\"ping_status\":\"" + String(lastPingSummary) + "\",";
+  json += "\"ping_results\":{";
+  json += "\"ip\":\"" + String(pingResults[0]) + "\",";
+  json += "\"gateway\":\"" + String(pingResults[1]) + "\",";
+  json += "\"dns1\":\"" + String(pingResults[2]) + "\",";
+  json += "\"dns2\":\"" + String(pingResults[3]) + "\"},";
+  json += "\"uptime_sec\":" + String(millis() / 1000);
+  json += "}";
+  return json;
+}
+
 void sendResponse(int code, bool success, const String &msg,
                   const String &empId = "", const String &name = "",
                   const String &timeStr = "", const String &dateStr = "") {
-  server.sendHeader("Connection", "close"); // FIX: close socket immediately to prevent socket exhaustion
   String json = "{";
   json += "\"status\":\"" + String(success ? "success" : "failure") + "\",";
   json += "\"success\":" + String(success ? "true" : "false") + ",";
@@ -737,7 +863,7 @@ void sendResponse(int code, bool success, const String &msg,
   if (dateStr.length() > 0)
     json += ",\"date\":\"" + dateStr + "\"";
   json += "}";
-  server.send(code, "application/json", json);
+  sendJsonResponse(code, json);
 }
 
 void processUnlockRequest(const char *source) {
@@ -749,7 +875,10 @@ void processUnlockRequest(const char *source) {
   String reqDate = getDateFromRequest(body);
 
   if (reqTime.length() > 0 || reqDate.length() > 0) {
-    syncSystemTime(reqTime, reqDate);
+    if (lastTimeSyncMs == 0 || millis() - lastTimeSyncMs >= 60000) {
+      syncSystemTime(reqTime, reqDate);
+      lastTimeSyncMs = millis();
+    }
     currentTimeStr = reqTime;
     currentDateStr = reqDate;
   } else {
@@ -771,70 +900,265 @@ void processUnlockRequest(const char *source) {
     }
   }
 
-  // Temporarily disabled: same-user cooldown / lock logic
-  // int userIdx = findRecentUser(empId, name);
-  // bool isOnCooldown = false;
-  // if (userIdx >= 0) {
-  //   if (millis() - recentUsers[userIdx].unlockTime < SAME_PERSON_COOLDOWN)
-  //     isOnCooldown = true;
-  // }
-
-  if (empId.length() == 0 && name.length() == 0) {
-    if (activeMode || (millis() - lastAnonymousUnlock < SAME_PERSON_COOLDOWN)) {
-      Serial.println("[LOCK] Anonymous request ignored - cooldown active");
-      sendResponse(200, false, "COOLDOWN ACTIVE");
-      return;
-    }
-    lastAnonymousUnlock = millis();
+  // Same-person cooldown check (non-blocking millis(), protected by TWDT)
+  int userIdx = findRecentUser(empId, name);
+  bool isOnCooldown = false;
+  if (userIdx >= 0 && (empId.length() > 0 || name.length() > 0)) {
+    if (millis() - recentUsers[userIdx].unlockTime < SAME_PERSON_COOLDOWN)
+      isOnCooldown = true;
   }
 
-  // if (activeMode && isOnCooldown) {
-  //   Serial.println("[LOCK] Door already unlocked (same user cooldown)");
-  //   // FIX: Send HTTP response first so remote AI server gets 200 OK immediately
-  //   sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
-  //                currentTimeStr, currentDateStr);
-  //   if (name.length() > 0 && currentName.length() == 0) {
-  //     currentName = name;
-  //     drawAccessCard(name, currentEmpId, currentTimeStr, currentDateStr);
-  //   }
-  //   return;
-  // }
-  //
-  // if (!activeMode && isOnCooldown) {
-  //   Serial.println("[LOCK] Request ignored - same user cooldown active");
-  //   sendResponse(200, false, "COOLDOWN ACTIVE", empId, name);
-  //   return;
-  // }
+  if (activeMode && isOnCooldown) {
+    Serial.printf("[LOCK] Door already unlocked (cooldown active for '%s')\n",
+                  name.length() > 0 ? name.c_str() : empId.c_str());
+    sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
+                 currentTimeStr, currentDateStr);
+    return;
+  }
+
+  if (!activeMode && isOnCooldown) {
+    Serial.printf("[LOCK] Request ignored - cooldown active for '%s'\n",
+                  name.length() > 0 ? name.c_str() : empId.c_str());
+    sendResponse(200, false, "COOLDOWN ACTIVE", empId, name);
+    return;
+  }
+
+  bool isHold = (server.hasArg("hold") && server.arg("hold") == "1") ||
+                (server.hasArg("manual") && server.arg("manual") == "1");
+
+  if (activeMode) {
+    addOrUpdateRecentUser(empId, name, millis());
+    if (isHold)
+      manualHold = true;
+    sendResponse(200, true, "DOOR UNLOCKED", empId, name, currentTimeStr,
+                 currentDateStr);
+    bool personChanged = (empId != drawnEmpId || name != drawnName);
+    if (personChanged && millis() - lastDisplayDrawMs >= 2500) {
+      currentEmpId = empId;
+      currentName = name;
+      drawnEmpId = empId;
+      drawnName = name;
+      lastDisplayDrawMs = millis();
+      feedWatchdog();
+      drawAccessCard(name, empId, currentTimeStr, currentDateStr);
+      feedWatchdog();
+    }
+    return;
+  }
 
   currentEmpId = empId;
   currentName = name;
   addOrUpdateRecentUser(empId, name, millis());
 
+  manualHold = isHold;
+
   openDoor();
   actionStart = millis();
   activeMode = true;
-  Serial.printf("[LOCK] Auto-lock scheduled in %lu ms\n", UNLOCK_DURATION);
+  if (manualHold) {
+    Serial.println("[LOCK] Manual HOLD ON -> door stays unlocked until /off");
+  } else {
+    Serial.printf("[LOCK] Auto-lock scheduled in %lu ms\n", UNLOCK_DURATION);
+  }
 
-  // FIX: Send HTTP response immediately (<2ms) before performing slow SPI display draw
+  // FIX: Send HTTP response immediately (<2ms) before performing slow SPI
+  // display draw
   sendResponse(200, true, "DOOR UNLOCKED", empId, name, currentTimeStr,
                currentDateStr);
 
   // Render to display after HTTP response has been sent
+  drawnEmpId = empId;
+  drawnName = name;
+  lastDisplayDrawMs = millis();
+  feedWatchdog();
   drawAccessCard(name, empId, currentTimeStr, currentDateStr);
+  feedWatchdog();
 }
 
-void handleOn() { processUnlockRequest("/on"); }
+void handleOn() {
+  bool isManual = (server.hasArg("hold") && server.arg("hold") == "1") ||
+                  (server.hasArg("manual") && server.arg("manual") == "1") ||
+                  (server.hasArg("source") && server.arg("source") == "app");
+  if (isManual) {
+    bool isHold = (server.hasArg("hold") && server.arg("hold") == "1") ||
+                  (server.hasArg("manual") && server.arg("manual") == "1");
+    currentEmpId = server.hasArg("id") ? server.arg("id") : "";
+    currentName = server.hasArg("name") ? server.arg("name")
+                                        : (isHold ? "MANUAL ON" : "MOBILE APP");
+    currentTimeStr = getCurrentTime();
+    currentDateStr = getCurrentDate();
+    manualHold = isHold;
+    openDoor();
+    actionStart = millis();
+    activeMode = true;
+    Serial.printf("[LOCK] App UNLOCK (%s)\n",
+                  manualHold ? "MANUAL HOLD" : "10s TIMER");
+    sendJsonResponse(200, buildStatusJson(true, "DOOR UNLOCKED"));
+    drawnEmpId = currentEmpId;
+    drawnName = currentName;
+    lastDisplayDrawMs = millis();
+    drawAccessCard(currentName, currentEmpId, currentTimeStr, currentDateStr);
+    return;
+  }
+  processUnlockRequest("/on");
+}
 void handleSilent() { processUnlockRequest("/silent"); }
+void handleOff() {
+  Serial.println("[LOCK] Manual OFF/LOCK requested via HTTP");
+  resetLockState();
+  sendJsonResponse(200, buildStatusJson(true, "DOOR LOCKED"));
+  drawIdleScreen();
+}
+void handleStatus() {
+  sendJsonResponse(
+      200, buildStatusJson(true, activeMode ? "DOOR UNLOCKED" : "DOOR LOCKED"));
+}
 void handlePing() {
   startPingCheck();
-  server.sendHeader("Connection", "close");
-  server.send(200, "text/plain",
-              String("Ping triggered to ") + PING_TARGET_IP +
-                  " (check Serial Monitor). Last status: " + lastPingSummary);
+  sendJsonResponse(200, buildStatusJson(true, "PING TRIGGERED"));
 }
+void loadStoredSettings() {
+  if (!prefs.begin("doorlock", true)) {
+    return;
+  }
+  String sIp = prefs.getString("ip", "");
+  String sMask = prefs.getString("subnet", "");
+  String sGw = prefs.getString("gateway", "");
+  String sDns1 = prefs.getString("dns1", "");
+  String sDns2 = prefs.getString("dns2", "");
+  UNLOCK_DURATION = prefs.getULong("unlock_ms", UNLOCK_DURATION);
+  SAME_PERSON_COOLDOWN = prefs.getULong("cooldown_ms", SAME_PERSON_COOLDOWN);
+  currentRotation = prefs.getInt("rotation", currentRotation);
+  invertDisplayState = prefs.getBool("invert", invertDisplayState);
+  prefs.end();
+
+  IPAddress parsed;
+  if (sIp.length() > 0 && parsed.fromString(sIp))
+    local_IP = parsed;
+  if (sMask.length() > 0 && parsed.fromString(sMask))
+    subnet = parsed;
+  if (sGw.length() > 0 && parsed.fromString(sGw))
+    gateway = parsed;
+  if (sDns1.length() > 0 && parsed.fromString(sDns1))
+    dns1 = parsed;
+  if (sDns2.length() > 0 && parsed.fromString(sDns2))
+    dns2 = parsed;
+}
+
+void handleNetworkConfig() {
+  String body = getRawBody();
+  String sIp = server.hasArg("ip") ? server.arg("ip") : extractJsonValue(body, "ip");
+  String sMask = server.hasArg("subnet") ? server.arg("subnet") : extractJsonValue(body, "subnet");
+  if (sMask.length() == 0)
+    sMask = server.hasArg("mask") ? server.arg("mask") : extractJsonValue(body, "mask");
+  String sGw = server.hasArg("gateway") ? server.arg("gateway") : extractJsonValue(body, "gateway");
+  String sDns1 = server.hasArg("dns1") ? server.arg("dns1") : extractJsonValue(body, "dns1");
+  String sDns2 = server.hasArg("dns2") ? server.arg("dns2") : extractJsonValue(body, "dns2");
+
+  IPAddress newIp = local_IP, newMask = subnet, newGw = gateway, newDns1 = dns1, newDns2 = dns2;
+  if (sIp.length() > 0 && !newIp.fromString(sIp)) {
+    sendJsonResponse(400, buildStatusJson(false, "Invalid IP address"));
+    return;
+  }
+  if (sMask.length() > 0 && !newMask.fromString(sMask)) {
+    sendJsonResponse(400, buildStatusJson(false, "Invalid Subnet Mask"));
+    return;
+  }
+  if (sGw.length() > 0 && !newGw.fromString(sGw)) {
+    sendJsonResponse(400, buildStatusJson(false, "Invalid Gateway address"));
+    return;
+  }
+  if (sDns1.length() > 0 && !newDns1.fromString(sDns1)) {
+    sendJsonResponse(400, buildStatusJson(false, "Invalid DNS1 address"));
+    return;
+  }
+  if (sDns2.length() > 0 && !newDns2.fromString(sDns2)) {
+    sendJsonResponse(400, buildStatusJson(false, "Invalid DNS2 address"));
+    return;
+  }
+
+  local_IP = newIp;
+  subnet = newMask;
+  gateway = newGw;
+  dns1 = newDns1;
+  dns2 = newDns2;
+
+  prefs.begin("doorlock", false);
+  prefs.putString("ip", local_IP.toString());
+  prefs.putString("subnet", subnet.toString());
+  prefs.putString("gateway", gateway.toString());
+  prefs.putString("dns1", dns1.toString());
+  prefs.putString("dns2", dns2.toString());
+  prefs.end();
+
+  Serial.printf("[NET] Saved config -> IP:%s Mask:%s GW:%s DNS1:%s DNS2:%s\n",
+                local_IP.toString().c_str(), subnet.toString().c_str(),
+                gateway.toString().c_str(), dns1.toString().c_str(),
+                dns2.toString().c_str());
+
+  bool applyNow = (server.hasArg("apply") && server.arg("apply") == "1") ||
+                  extractJsonValue(body, "apply") == "1" ||
+                  extractJsonValue(body, "apply") == "true";
+
+  sendJsonResponse(200,
+                   buildStatusJson(true, applyNow ? "SAVED AND REBOOTING"
+                                                  : "NETWORK CONFIG SAVED"));
+  if (applyNow) {
+    pendingReboot = true;
+    rebootAtMs = millis() + 300;
+  }
+}
+
+void handleLockConfig() {
+  if (server.hasArg("unlock_ms")) {
+    long v = server.arg("unlock_ms").toInt();
+    if (v >= 1000 && v <= 120000)
+      UNLOCK_DURATION = (unsigned long)v;
+  }
+  if (server.hasArg("cooldown_ms")) {
+    long v = server.arg("cooldown_ms").toInt();
+    if (v >= 0 && v <= 120000)
+      SAME_PERSON_COOLDOWN = (unsigned long)v;
+  }
+  prefs.begin("doorlock", false);
+  prefs.putULong("unlock_ms", UNLOCK_DURATION);
+  prefs.putULong("cooldown_ms", SAME_PERSON_COOLDOWN);
+  prefs.end();
+  Serial.printf("[CFG] Updated lock timing -> unlock=%lums cooldown=%lums\n",
+                UNLOCK_DURATION, SAME_PERSON_COOLDOWN);
+  sendJsonResponse(200, buildStatusJson(true, "LOCK SETTINGS SAVED"));
+}
+
+void handleRecentUsers() {
+  String json = "{\"users\":[";
+  unsigned long now = millis();
+  int added = 0;
+  for (int i = recentUserCount - 1; i >= 0; i--) {
+    if (added > 0)
+      json += ",";
+    json += "{\"id\":\"" + recentUsers[i].empId + "\",";
+    json += "\"name\":\"" + recentUsers[i].name + "\",";
+    json += "\"age_sec\":" +
+            String((now - recentUsers[i].unlockTime) / 1000) + "}";
+    added++;
+  }
+  json += "]}";
+  sendJsonResponse(200, json);
+}
+
+void handleReboot() {
+  Serial.println("[SYS] Reboot requested via HTTP");
+  sendJsonResponse(200, buildStatusJson(true, "REBOOTING"));
+  pendingReboot = true;
+  rebootAtMs = millis() + 300;
+}
+
 void handleRotation() {
   if (server.hasArg("r")) {
-    currentRotation = server.arg("r").toInt();
+    currentRotation = server.arg("r").toInt() % 4;
+    prefs.begin("doorlock", false);
+    prefs.putInt("rotation", currentRotation);
+    prefs.end();
   }
   tft.setRotation(currentRotation);
   if (activeMode) {
@@ -842,11 +1166,8 @@ void handleRotation() {
   } else {
     drawIdleScreen();
   }
-  String resp = "OK: Rotation set to " + String(currentRotation) +
-                " (Width: " + String(tft.width()) +
-                ", Height: " + String(tft.height()) + ")";
-  server.sendHeader("Connection", "close");
-  server.send(200, "text/plain", resp);
+  feedWatchdog();
+  sendJsonResponse(200, buildStatusJson(true, "ROTATION UPDATED"));
 }
 
 void handleInvert() {
@@ -854,20 +1175,24 @@ void handleInvert() {
   if (server.hasArg("mode")) {
     inv = (server.arg("mode").toInt() == 1);
   }
+  invertDisplayState = inv;
+  prefs.begin("doorlock", false);
+  prefs.putBool("invert", invertDisplayState);
+  prefs.end();
   tft.invertDisplay(inv);
   if (activeMode) {
     drawAccessCard(currentName, currentEmpId, currentTimeStr, currentDateStr);
   } else {
     drawIdleScreen();
   }
-  server.sendHeader("Connection", "close");
-  server.send(200, "text/plain", inv ? "Invert ON" : "Invert OFF");
+  feedWatchdog();
+  sendJsonResponse(200, buildStatusJson(true, inv ? "INVERT ON" : "INVERT OFF"));
 }
 
 void setup() {
   Serial.begin(115200);
-  delay(200);
   Serial.println("\n[SYS] Booting Door Lock System...");
+  Serial.printf("[SYS] Reset reason: %d\n", (int)esp_reset_reason());
 
   pinMode(RELAY_PIN, OUTPUT);
   pinMode(GREEN_LED, OUTPUT);
@@ -881,44 +1206,79 @@ void setup() {
   digitalWrite(16, HIGH);
 
   closeDoor();
+  loadStoredSettings();
 
   tft.init();
   tft.setRotation(currentRotation);
+  tft.invertDisplay(invertDisplayState);
   tft.fillScreen(TFT_BLACK);
 
   configTime(6 * 3600, 0, "pool.ntp.org");
 
-  WiFi.config(local_IP, gateway, subnet, dns);
+  WiFi.config(local_IP, gateway, subnet, dns1, dns2);
   WiFi.begin(ssid, password);
   Serial.print("[WIFI] Connecting");
+  unsigned long lastDot = 0;
   while (WiFi.status() != WL_CONNECTED) {
-    delay(300);
-    Serial.print(".");
+    yield();
+    if (millis() - lastDot >= 300) {
+      lastDot = millis();
+      Serial.print(".");
+    }
   }
-  WiFi.setSleep(false); // FIX: Disable WiFi modem sleep to eliminate connection latency and dropped SYNs
+  WiFi.setSleep(false); // FIX: Disable WiFi modem sleep to eliminate connection
+                        // latency and dropped SYNs
   Serial.println("\n[WIFI] Connected");
   Serial.print("[WIFI] IP Address: ");
   Serial.println(WiFi.localIP());
 
   server.on("/on", handleOn);
+  server.on("/off", handleOff);
+  server.on("/lock", handleOff);
+  server.on("/status", handleStatus);
   server.on("/silent", handleSilent);
   server.on("/unlock", handleOn);
   server.on("/open", handleOn);
   server.on("/ping", handlePing);
+  server.on("/config/network", handleNetworkConfig);
+  server.on("/config/lock", handleLockConfig);
+  server.on("/recent", handleRecentUsers);
+  server.on("/reboot", handleReboot);
   server.on("/rotation", handleRotation);
   server.on("/invert", handleInvert);
   server.begin();
 
   enterIdle();
+
+  // Configure ESP32 Task Watchdog Timer (8s timeout, auto-reset on hang)
+  esp_task_wdt_config_t twdtConfig = {
+      .timeout_ms = 8000,
+      .idle_core_mask = (1 << 0),
+      .trigger_panic = true,
+  };
+  if (esp_task_wdt_reconfigure(&twdtConfig) == ESP_ERR_INVALID_STATE) {
+    esp_task_wdt_init(&twdtConfig);
+  }
+  if (esp_task_wdt_add(NULL) == ESP_OK) {
+    wdtSubscribed = true;
+    Serial.println("[WDT] Task Watchdog enabled (8000 ms)");
+  }
+
   Serial.println("[SYS] HTTP server started. Door Lock System READY!");
   startPingCheck();
 }
 
 void loop() {
+  feedWatchdog();
   server.handleClient();
-  if (activeMode && millis() - actionStart >= UNLOCK_DURATION) {
+  if (pendingReboot && millis() >= rebootAtMs) {
+    Serial.println("[SYS] Restarting now...");
+    ESP.restart();
+  }
+  if (activeMode && !manualHold && millis() - actionStart >= UNLOCK_DURATION) {
     Serial.println("[LOCK] Unlock duration elapsed -> returning to idle");
     enterIdle();
+    feedWatchdog();
   }
 
   if (pingSessionDone) {
@@ -928,17 +1288,27 @@ void loop() {
       esp_ping_delete_session(pingHandle);
       pingHandle = nullptr;
     }
-    pingInProgress = false;
+    int nextIdx = currentPingIdx + 1;
+    if (nextIdx < PING_TARGET_COUNT) {
+      startPingTarget(nextIdx);
+    } else {
+      pingInProgress = false;
+      Serial.printf(
+          "[PING] Sweep complete -> 10.1.11.250: %s | 10.1.11.254: %s | "
+          "172.16.60.9: %s | 172.16.60.8: %s\n",
+          pingResults[0], pingResults[1], pingResults[2], pingResults[3]);
+    }
   }
 
   static unsigned long lastHeartbeat = 0;
   if (millis() - lastHeartbeat >= 5000) {
     lastHeartbeat = millis();
     Serial.printf(
-        "[STATUS] Door: %s | WiFi: %s | IP: %s | Ping %s: %s | Uptime: %lus\n",
+        "[STATUS] Door: %s | WiFi: %s | IP: %s | Ping [250:%s, 254:%s, "
+        "DNS9:%s, DNS8:%s] | Uptime: %lus\n",
         activeMode ? "UNLOCKED" : "LOCKED",
         WiFi.status() == WL_CONNECTED ? "OK" : "DISCONNECTED",
-        WiFi.localIP().toString().c_str(), PING_TARGET_IP, lastPingSummary,
-        millis() / 1000);
+        WiFi.localIP().toString().c_str(), pingResults[0], pingResults[1],
+        pingResults[2], pingResults[3], millis() / 1000);
   }
 }

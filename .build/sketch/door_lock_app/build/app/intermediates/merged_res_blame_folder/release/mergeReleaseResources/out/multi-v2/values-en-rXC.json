@@ -1,0 +1,20 @@
+#line 1 "/Users/psl/hanif_3.0/Door-lock-ai-main/door_lock_app/build/app/intermediates/merged_res_blame_folder/release/mergeReleaseResources/out/multi-v2/values-en-rXC.json"
+{
+    "logs": [
+        {
+            "outputFile": "com.example.door_lock_app-mergeReleaseResources-24:/values-en-rXC/values-en-rXC.xml",
+            "map": [
+                {
+                    "source": "/Users/psl/.gradle/caches/9.5.0/transforms/0bd598ab810375de6c78695197b3875c/transformed/core-1.13.1/res/values-en-rXC/values-en-rXC.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,251,456,657,858,1065,1270,1482",
+                        "endColumns": "195,204,200,200,206,204,211,203",
+                        "endOffsets": "246,451,652,853,1060,1265,1477,1681"
+                    }
+                }
+            ]
+        }
+    ]
+}

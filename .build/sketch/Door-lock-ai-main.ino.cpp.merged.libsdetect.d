@@ -417,6 +417,7 @@ Door-lock-ai-main.ino.cpp.o: \
  /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/mbedtls/mbedtls/include/mbedtls/aes.h \
  /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/mbedtls/port/include/aes_alt.h \
  /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/mbedtls/mbedtls/include/mbedtls/entropy.h \
+ /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/Preferences/src/Preferences.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WebServer/src/WebServer.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/FS/src/FS.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WebServer/src/HTTP_Method.h \
@@ -437,4 +438,5 @@ Door-lock-ai-main.ino.cpp.o: \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WiFi/src/WiFiServer.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/WiFi/src/WiFiUdp.h \
  /Users/psl/Library/Arduino15/packages/esp32/hardware/esp32/3.3.11/libraries/Network/src/NetworkUdp.h \
+ /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/esp_system/include/esp_task_wdt.h \
  /Users/psl/Library/Arduino15/packages/esp32/tools/esp32-libs/3.3.11/include/lwip/include/apps/ping/ping_sock.h

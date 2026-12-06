@@ -1,0 +1,20 @@
+#line 1 "/Users/psl/hanif_3.0/Door-lock-ai-main/door_lock_app/build/app/intermediates/merged_res_blame_folder/release/mergeReleaseResources/out/multi-v2/values-da.json"
+{
+    "logs": [
+        {
+            "outputFile": "com.example.door_lock_app-mergeReleaseResources-24:/values-da/values-da.xml",
+            "map": [
+                {
+                    "source": "/Users/psl/.gradle/caches/9.5.0/transforms/0bd598ab810375de6c78695197b3875c/transformed/core-1.13.1/res/values-da/values-da.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,151,253,350,448,555,664,782",
+                        "endColumns": "95,101,96,97,106,108,117,100",
+                        "endOffsets": "146,248,345,443,550,659,777,878"
+                    }
+                }
+            ]
+        }
+    ]
+}

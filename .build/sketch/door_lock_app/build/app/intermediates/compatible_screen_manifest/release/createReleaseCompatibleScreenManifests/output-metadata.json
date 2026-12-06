@@ -1,0 +1,11 @@
+#line 1 "/Users/psl/hanif_3.0/Door-lock-ai-main/door_lock_app/build/app/intermediates/compatible_screen_manifest/release/createReleaseCompatibleScreenManifests/output-metadata.json"
+{
+  "version": 3,
+  "artifactType": {
+    "type": "COMPATIBLE_SCREEN_MANIFEST",
+    "kind": "Directory"
+  },
+  "applicationId": "com.example.door_lock_app",
+  "variantName": "release",
+  "elements": []
+}

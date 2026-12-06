@@ -46,10 +46,14 @@ unsigned long lastAnonymousUnlock = 0;
 void openDoor() {
   digitalWrite(RELAY_PIN, LOW);
   digitalWrite(GREEN_LED, HIGH);
+  Serial.printf("[LOCK] Door UNLOCKED (Relay pin %d -> LOW, LED pin %d -> HIGH)\n",
+                RELAY_PIN, GREEN_LED);
 }
 void closeDoor() {
   digitalWrite(RELAY_PIN, HIGH);
   digitalWrite(GREEN_LED, LOW);
+  Serial.printf("[LOCK] Door LOCKED (Relay pin %d -> HIGH, LED pin %d -> LOW)\n",
+                RELAY_PIN, GREEN_LED);
 }
 
 // ================= TIME & DATE =================
@@ -430,11 +434,10 @@ void syncSystemTime(String timeStr, String dateStr) {
   }
 }
 
-String getNameFromRequest() {
+String getNameFromRequest(const String &body) {
   String val = "";
 
   // 1. HIGHER PRIORITY: Request Payload (JSON body)
-  String body = getRawBody();
   if (body.length() > 0) {
     val = extractJsonValue(body, "employee_name");
     if (val.length() == 0)
@@ -488,11 +491,10 @@ String getNameFromRequest() {
   return cleanString(val);
 }
 
-String getIdFromRequest() {
+String getIdFromRequest(const String &body) {
   String val = "";
 
   // 1. HIGHER PRIORITY: Request Payload (JSON body)
-  String body = getRawBody();
   if (body.length() > 0) {
     val = extractJsonValue(body, "employee_id");
     if (val.length() == 0)
@@ -543,11 +545,10 @@ String getIdFromRequest() {
   return cleanString(val);
 }
 
-String getTimeFromRequest() {
+String getTimeFromRequest(const String &body) {
   String val = "";
 
   // 1. HIGHER PRIORITY: Request Payload (JSON body)
-  String body = getRawBody();
   if (body.length() > 0) {
     val = extractJsonValue(body, "time");
     if (val.length() == 0)
@@ -573,11 +574,10 @@ String getTimeFromRequest() {
   return cleanString(val);
 }
 
-String getDateFromRequest() {
+String getDateFromRequest(const String &body) {
   String val = "";
 
   // 1. HIGHER PRIORITY: Request Payload (JSON body)
-  String body = getRawBody();
   if (body.length() > 0) {
     val = extractJsonValue(body, "date");
     if (val.length() == 0)
@@ -631,6 +631,7 @@ void addOrUpdateRecentUser(String empId, String name, unsigned long uTime) {
 void sendResponse(int code, bool success, const String &msg,
                   const String &empId = "", const String &name = "",
                   const String &timeStr = "", const String &dateStr = "") {
+  server.sendHeader("Connection", "close"); // FIX: close socket immediately to prevent socket exhaustion
   String json = "{";
   json += "\"status\":\"" + String(success ? "success" : "failure") + "\",";
   json += "\"success\":" + String(success ? "true" : "false") + ",";
@@ -648,10 +649,12 @@ void sendResponse(int code, bool success, const String &msg,
 }
 
 void processUnlockRequest(const char *source) {
-  String empId = getIdFromRequest();
-  String name = getNameFromRequest();
-  String reqTime = getTimeFromRequest();
-  String reqDate = getDateFromRequest();
+  // FIX: Read request body ONCE to prevent repeated heap allocations
+  String body = getRawBody();
+  String empId = getIdFromRequest(body);
+  String name = getNameFromRequest(body);
+  String reqTime = getTimeFromRequest(body);
+  String reqDate = getDateFromRequest(body);
 
   if (reqTime.length() > 0 || reqDate.length() > 0) {
     syncSystemTime(reqTime, reqDate);
@@ -685,6 +688,7 @@ void processUnlockRequest(const char *source) {
 
   if (empId.length() == 0 && name.length() == 0) {
     if (activeMode || (millis() - lastAnonymousUnlock < SAME_PERSON_COOLDOWN)) {
+      Serial.println("[LOCK] Anonymous request ignored - cooldown active");
       sendResponse(200, false, "COOLDOWN ACTIVE");
       return;
     }
@@ -692,16 +696,19 @@ void processUnlockRequest(const char *source) {
   }
 
   if (activeMode && isOnCooldown) {
+    Serial.println("[LOCK] Door already unlocked (same user cooldown)");
+    // FIX: Send HTTP response first so remote AI server gets 200 OK immediately
+    sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
+                 currentTimeStr, currentDateStr);
     if (name.length() > 0 && currentName.length() == 0) {
       currentName = name;
       drawAccessCard(name, currentEmpId, currentTimeStr, currentDateStr);
     }
-    sendResponse(200, true, "DOOR UNLOCKED", currentEmpId, currentName,
-                 currentTimeStr, currentDateStr);
     return;
   }
 
   if (!activeMode && isOnCooldown) {
+    Serial.println("[LOCK] Request ignored - same user cooldown active");
     sendResponse(200, false, "COOLDOWN ACTIVE", empId, name);
     return;
   }
@@ -710,13 +717,17 @@ void processUnlockRequest(const char *source) {
   currentName = name;
   addOrUpdateRecentUser(empId, name, millis());
 
-  drawAccessCard(name, empId, currentTimeStr, currentDateStr);
   openDoor();
   actionStart = millis();
   activeMode = true;
+  Serial.printf("[LOCK] Auto-lock scheduled in %lu ms\n", UNLOCK_DURATION);
 
+  // FIX: Send HTTP response immediately (<2ms) before performing slow SPI display draw
   sendResponse(200, true, "DOOR UNLOCKED", empId, name, currentTimeStr,
                currentDateStr);
+
+  // Render to display after HTTP response has been sent
+  drawAccessCard(name, empId, currentTimeStr, currentDateStr);
 }
 
 void handleOn() { processUnlockRequest("/on"); }
@@ -734,6 +745,7 @@ void handleRotation() {
   String resp = "OK: Rotation set to " + String(currentRotation) +
                 " (Width: " + String(tft.width()) +
                 ", Height: " + String(tft.height()) + ")";
+  server.sendHeader("Connection", "close");
   server.send(200, "text/plain", resp);
 }
 
@@ -748,11 +760,14 @@ void handleInvert() {
   } else {
     drawIdleScreen();
   }
+  server.sendHeader("Connection", "close");
   server.send(200, "text/plain", inv ? "Invert ON" : "Invert OFF");
 }
 
 void setup() {
   Serial.begin(115200);
+  delay(200);
+  Serial.println("\n[SYS] Booting Door Lock System...");
 
   pinMode(RELAY_PIN, OUTPUT);
   pinMode(GREEN_LED, OUTPUT);
@@ -775,11 +790,14 @@ void setup() {
 
   WiFi.config(local_IP, gateway, subnet, dns);
   WiFi.begin(ssid, password);
+  Serial.print("[WIFI] Connecting");
   while (WiFi.status() != WL_CONNECTED) {
     delay(300);
     Serial.print(".");
   }
-  Serial.println("\nWiFi Connected");
+  WiFi.setSleep(false); // FIX: Disable WiFi modem sleep to eliminate connection latency and dropped SYNs
+  Serial.println("\n[WIFI] Connected");
+  Serial.print("[WIFI] IP Address: ");
   Serial.println(WiFi.localIP());
 
   server.on("/on", handleOn);
@@ -791,11 +809,22 @@ void setup() {
   server.begin();
 
   enterIdle();
+  Serial.println("[SYS] HTTP server started. Door Lock System READY!");
 }
 
 void loop() {
   server.handleClient();
   if (activeMode && millis() - actionStart >= UNLOCK_DURATION) {
+    Serial.println("[LOCK] Unlock duration elapsed -> returning to idle");
     enterIdle();
+  }
+
+  static unsigned long lastHeartbeat = 0;
+  if (millis() - lastHeartbeat >= 5000) {
+    lastHeartbeat = millis();
+    Serial.printf("[STATUS] Door: %s | WiFi: %s | IP: %s | Uptime: %lus\n",
+                  activeMode ? "UNLOCKED" : "LOCKED",
+                  WiFi.status() == WL_CONNECTED ? "OK" : "DISCONNECTED",
+                  WiFi.localIP().toString().c_str(), millis() / 1000);
   }
 }

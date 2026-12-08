@@ -111,35 +111,35 @@ int findRecentUser(String empId, String name);
 void addOrUpdateRecentUser(String empId, String name, unsigned long uTime);
 #line 793 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void sendJsonResponse(int code, const String &json);
-#line 867 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 880 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void processUnlockRequest(const char *source);
-#line 976 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 989 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleOn();
-#line 1003 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1016 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleSilent();
-#line 1004 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1017 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleOff();
-#line 1010 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1023 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleStatus();
-#line 1014 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1027 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handlePing();
-#line 1018 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1031 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void loadStoredSettings();
-#line 1046 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1059 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleNetworkConfig();
-#line 1110 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1123 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleLockConfig();
-#line 1130 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1143 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleRecentUsers();
-#line 1147 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1160 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleReboot();
-#line 1154 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1167 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleRotation();
-#line 1171 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1184 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void handleInvert();
-#line 1190 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1203 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void setup();
-#line 1269 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
+#line 1294 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void loop();
 #line 62 "/Users/psl/hanif_3.0/Door-lock-ai-main/Door-lock-ai-main.ino"
 void feedWatchdog() {
@@ -923,6 +923,19 @@ String buildStatusJson(bool success = true, const String &msg = "") {
   json += "\"gateway\":\"" + String(pingResults[1]) + "\",";
   json += "\"dns1\":\"" + String(pingResults[2]) + "\",";
   json += "\"dns2\":\"" + String(pingResults[3]) + "\"},";
+  json += "\"recent_users\":[";
+  unsigned long nowMs = millis();
+  int recentAdded = 0;
+  for (int i = recentUserCount - 1; i >= 0 && recentAdded < 5; i--) {
+    if (recentAdded > 0)
+      json += ",";
+    json += "{\"id\":\"" + recentUsers[i].empId + "\",";
+    json += "\"name\":\"" + recentUsers[i].name + "\",";
+    json += "\"age_sec\":" +
+            String((nowMs - recentUsers[i].unlockTime) / 1000) + "}";
+    recentAdded++;
+  }
+  json += "],";
   json += "\"uptime_sec\":" + String(millis() / 1000);
   json += "}";
   return json;
@@ -1296,22 +1309,30 @@ void setup() {
 
   configTime(6 * 3600, 0, "pool.ntp.org");
 
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.config(local_IP, gateway, subnet, dns1, dns2);
   WiFi.begin(ssid, password);
+  WiFi.setSleep(false); // FIX: Disable WiFi modem sleep to eliminate connection
+                        // latency and dropped SYNs
   Serial.print("[WIFI] Connecting");
+  unsigned long wifiStart = millis();
   unsigned long lastDot = 0;
-  while (WiFi.status() != WL_CONNECTED) {
-    yield();
+  while (WiFi.status() != WL_CONNECTED && millis() - wifiStart < 15000) {
+    vTaskDelay(pdMS_TO_TICKS(10));
     if (millis() - lastDot >= 300) {
       lastDot = millis();
       Serial.print(".");
     }
   }
-  WiFi.setSleep(false); // FIX: Disable WiFi modem sleep to eliminate connection
-                        // latency and dropped SYNs
-  Serial.println("\n[WIFI] Connected");
-  Serial.print("[WIFI] IP Address: ");
-  Serial.println(WiFi.localIP());
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n[WIFI] Connected");
+    Serial.print("[WIFI] IP Address: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.println("\n[WIFI] Initial connect timed out - continuing & auto-reconnecting");
+  }
 
   server.on("/on", handleOn);
   server.on("/off", handleOff);
@@ -1327,6 +1348,10 @@ void setup() {
   server.on("/reboot", handleReboot);
   server.on("/rotation", handleRotation);
   server.on("/invert", handleInvert);
+  server.onNotFound([]() {
+    sendJsonResponse(404, buildStatusJson(false, "Endpoint not found"));
+  });
+  server.enableDelay(false);
   server.begin();
 
   enterIdle();
@@ -1352,6 +1377,14 @@ void setup() {
 void loop() {
   feedWatchdog();
   server.handleClient();
+
+  static unsigned long lastWifiCheck = 0;
+  if (WiFi.status() != WL_CONNECTED && millis() - lastWifiCheck >= 10000) {
+    lastWifiCheck = millis();
+    Serial.println("[WIFI] Disconnected - attempting reconnect...");
+    WiFi.reconnect();
+  }
+
   if (pendingReboot && millis() >= rebootAtMs) {
     Serial.println("[SYS] Restarting now...");
     ESP.restart();

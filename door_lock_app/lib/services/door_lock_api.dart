@@ -11,7 +11,8 @@ class DoorLockApi {
   String host;
   final http.Client _client;
 
-  static const Duration _timeout = Duration(seconds: 4);
+  static const Duration _timeout = Duration(seconds: 5);
+  static const Map<String, String> _headers = {'Connection': 'close'};
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final cleanHost =
@@ -19,8 +20,12 @@ class DoorLockApi {
     return Uri.http(cleanHost, path, query);
   }
 
+  Future<http.Response> _get(Uri uri) {
+    return _client.get(uri, headers: _headers).timeout(_timeout);
+  }
+
   Future<DoorStatus> fetchStatus() async {
-    final response = await _client.get(_uri('/status')).timeout(_timeout);
+    final response = await _get(_uri('/status'));
     return _parseStatusResponse(response);
   }
 
@@ -31,7 +36,7 @@ class DoorLockApi {
     final uri = unlock
         ? _uri('/on', {'hold': '1', 'source': 'app', 'name': 'MANUAL ON'})
         : _uri('/off');
-    final response = await _client.get(uri).timeout(_timeout);
+    final response = await _get(uri);
     return _parseStatusResponse(response);
   }
 
@@ -46,14 +51,13 @@ class DoorLockApi {
     if (id != null && id.trim().isNotEmpty) {
       params['id'] = id.trim();
     }
-    final response =
-        await _client.get(_uri('/on', params)).timeout(_timeout);
+    final response = await _get(_uri('/on', params));
     return _parseStatusResponse(response);
   }
 
   /// Triggers the 4-host ICMP ping sweep from the ESP32 (`/ping`).
   Future<DoorStatus> triggerPing() async {
-    final response = await _client.get(_uri('/ping')).timeout(_timeout);
+    final response = await _get(_uri('/ping'));
     return _parseStatusResponse(response);
   }
 
@@ -66,18 +70,16 @@ class DoorLockApi {
     required String dns2,
     bool applyNow = true,
   }) async {
-    final response = await _client
-        .get(
-          _uri('/config/network', {
-            'ip': ip.trim(),
-            'subnet': subnet.trim(),
-            'gateway': gateway.trim(),
-            'dns1': dns1.trim(),
-            'dns2': dns2.trim(),
-            'apply': applyNow ? '1' : '0',
-          }),
-        )
-        .timeout(_timeout);
+    final response = await _get(
+      _uri('/config/network', {
+        'ip': ip.trim(),
+        'subnet': subnet.trim(),
+        'gateway': gateway.trim(),
+        'dns1': dns1.trim(),
+        'dns2': dns2.trim(),
+        'apply': applyNow ? '1' : '0',
+      }),
+    );
     return _parseStatusResponse(response);
   }
 
@@ -86,33 +88,27 @@ class DoorLockApi {
     required int unlockDurationMs,
     required int cooldownMs,
   }) async {
-    final response = await _client
-        .get(
-          _uri('/config/lock', {
-            'unlock_ms': unlockDurationMs.toString(),
-            'cooldown_ms': cooldownMs.toString(),
-          }),
-        )
-        .timeout(_timeout);
+    final response = await _get(
+      _uri('/config/lock', {
+        'unlock_ms': unlockDurationMs.toString(),
+        'cooldown_ms': cooldownMs.toString(),
+      }),
+    );
     return _parseStatusResponse(response);
   }
 
   Future<DoorStatus> setScreenRotation(int rotation) async {
-    final response = await _client
-        .get(_uri('/rotation', {'r': rotation.toString()}))
-        .timeout(_timeout);
+    final response = await _get(_uri('/rotation', {'r': rotation.toString()}));
     return _parseStatusResponse(response);
   }
 
   Future<DoorStatus> setDisplayInvert(bool invert) async {
-    final response = await _client
-        .get(_uri('/invert', {'mode': invert ? '1' : '0'}))
-        .timeout(_timeout);
+    final response = await _get(_uri('/invert', {'mode': invert ? '1' : '0'}));
     return _parseStatusResponse(response);
   }
 
   Future<List<RecentUserRecord>> fetchRecentUsers() async {
-    final response = await _client.get(_uri('/recent')).timeout(_timeout);
+    final response = await _get(_uri('/recent'));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('ESP32 returned HTTP ${response.statusCode}');
     }
@@ -127,7 +123,7 @@ class DoorLockApi {
   }
 
   Future<DoorStatus> rebootController() async {
-    final response = await _client.get(_uri('/reboot')).timeout(_timeout);
+    final response = await _get(_uri('/reboot'));
     return _parseStatusResponse(response);
   }
 

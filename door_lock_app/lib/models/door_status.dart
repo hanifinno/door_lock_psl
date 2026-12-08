@@ -53,6 +53,7 @@ class DoorStatus {
     required this.pingTarget,
     required this.pingStatus,
     required this.pingBreakdown,
+    required this.recentUsers,
     required this.uptimeSec,
     this.message = '',
   });
@@ -79,6 +80,7 @@ class DoorStatus {
   final String pingTarget;
   final String pingStatus;
   final PingBreakdown pingBreakdown;
+  final List<RecentUserRecord> recentUsers;
   final int uptimeSec;
   final String message;
 
@@ -89,6 +91,12 @@ class DoorStatus {
     final pingMap = json['ping_results'] is Map<String, dynamic>
         ? json['ping_results'] as Map<String, dynamic>
         : null;
+    final recentList = json['recent_users'] is List
+        ? (json['recent_users'] as List)
+            .whereType<Map<String, dynamic>>()
+            .map(RecentUserRecord.fromJson)
+            .toList()
+        : const <RecentUserRecord>[];
     return DoorStatus(
       locked: json['locked'] is bool ? json['locked'] as bool : !unlocked,
       manualHold: json['manual_hold'] == true,
@@ -114,6 +122,7 @@ class DoorStatus {
       pingTarget: (json['ping_target'] as String?) ?? '10.1.11.250',
       pingStatus: (json['ping_status'] as String?) ?? 'UNKNOWN',
       pingBreakdown: PingBreakdown.fromJson(pingMap),
+      recentUsers: recentList,
       uptimeSec: (json['uptime_sec'] as num?)?.toInt() ?? 0,
       message: (json['message'] as String?) ?? '',
     );

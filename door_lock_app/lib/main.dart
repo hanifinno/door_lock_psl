@@ -88,6 +88,8 @@ class _DoorControlScreenState extends State<DoorControlScreen> {
   bool _isBusy = false;
   bool _isPinging = false;
   bool _isSaving = false;
+  bool _isRefreshing = false;
+  int _consecutiveFailures = 0;
   String? _errorText;
   final List<AccessLogEntry> _logs = [];
 
@@ -96,11 +98,16 @@ class _DoorControlScreenState extends State<DoorControlScreen> {
     super.initState();
     _ownsApi = widget.api == null;
     _api = widget.api ?? DoorLockApi(host: _defaultIp);
-    _refreshStatus();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => _refreshStatus(silent: true),
-    );
+    _refreshStatus().whenComplete(_scheduleNextPoll);
+  }
+
+  void _scheduleNextPoll() {
+    _pollTimer?.cancel();
+    if (!mounted) return;
+    _pollTimer = Timer(const Duration(seconds: 3), () async {
+      await _refreshStatus(silent: true);
+      _scheduleNextPoll();
+    });
   }
 
   @override
@@ -128,10 +135,14 @@ class _DoorControlScreenState extends State<DoorControlScreen> {
   }
 
   Future<void> _refreshStatus({bool silent = false}) async {
+    if (_isRefreshing || (silent && (_isBusy || _isSaving))) {
+      return;
+    }
+    _isRefreshing = true;
     try {
       final next = await _api.fetchStatus();
-      List<RecentUserRecord> recent = _recentUsers;
-      if (_tabIndex == 0) {
+      List<RecentUserRecord> recent = next.recentUsers;
+      if (recent.isEmpty && !silent && _tabIndex == 0) {
         try {
           recent = await _api.fetchRecentUsers();
         } catch (_) {}
@@ -153,17 +164,23 @@ class _DoorControlScreenState extends State<DoorControlScreen> {
         }
         _status = next;
         _recentUsers = recent;
+        _consecutiveFailures = 0;
         _isOnline = true;
         _errorText = null;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _isOnline = false;
-        if (!silent) {
-          _errorText = 'Cannot reach ${_api.host}';
-        }
-      });
+      _consecutiveFailures++;
+      if (!silent || _consecutiveFailures >= 2) {
+        setState(() {
+          _isOnline = false;
+          if (!silent || _consecutiveFailures >= 2) {
+            _errorText = 'Cannot reach ${_api.host}';
+          }
+        });
+      }
+    } finally {
+      _isRefreshing = false;
     }
   }
 
